@@ -1,3 +1,5 @@
+mod support;
+
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use laravel::container::Inject;
@@ -67,8 +69,8 @@ impl Plugin for Echo {
         "0.1.0"
     }
 
-    fn requires(&self) -> &'static [&'static str] {
-        &["greeter"]
+    fn requires(&self) -> Vec<&str> {
+        vec!["greeter"]
     }
 }
 
@@ -108,14 +110,8 @@ fn configure() -> ApplicationBuilder {
             providers.add(PluginKit::new().plugin(Greeter).plugin(Echo).plugin(Broken));
         })
         .with_env("DB_CONNECTION", "postgres")
-        .with_env("DATABASE_URL", test_database())
+        .with_env("DATABASE_URL", support::test_database())
         .refresh_database()
-}
-
-/// A PostgreSQL database the tests may copy, `PLUGINKIT_TEST_DATABASE_URL` or a local default.
-fn test_database() -> String {
-    std::env::var("PLUGINKIT_TEST_DATABASE_URL")
-        .unwrap_or_else(|_| "postgres://postgres:password@127.0.0.1:5432/pluginkit_test".to_owned())
 }
 
 fn create() -> Application {
@@ -138,7 +134,7 @@ async fn listed_plugins_start_available_with_their_defaults(_app: Application) -
     let plugins = kit().await?.list().await?;
 
     assert_eq!(
-        plugins.iter().map(|plugin| plugin.key).collect::<Vec<_>>(),
+        plugins.iter().map(|plugin| plugin.key.as_str()).collect::<Vec<_>>(),
         ["greeter", "echo", "broken"]
     );
     assert!(plugins.iter().all(|plugin| plugin.status == Status::Available));

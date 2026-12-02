@@ -1,14 +1,24 @@
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+/// Text a setting shows: a literal in a compiled plugin, or owned when read from a manifest.
+pub type Text = Cow<'static, str>;
+
 /// One thing an administrator can set on a plugin, shown as a field on its settings form.
-#[derive(Debug, Clone, Serialize)]
+///
+/// It serializes to, and reads from, JSON such as
+/// `{"key": "message", "label": "Message", "kind": "textarea", "required": true, "max": 280}`,
+/// so a plugin loaded at runtime can describe its settings in its manifest. Only `key`, `label`
+/// and `kind` are needed; a select also needs `options`, each with a `value` and a `label`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(from = "SettingSpec")]
 pub struct Setting {
-    key: &'static str,
-    label: &'static str,
-    help: Option<&'static str>,
+    key: Text,
+    label: Text,
+    help: Option<Text>,
     #[serde(flatten)]
     kind: SettingKind,
     default: Value,
@@ -18,7 +28,7 @@ pub struct Setting {
 }
 
 /// How a setting is entered.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SettingKind {
     Text,
@@ -29,57 +39,89 @@ pub enum SettingKind {
 }
 
 /// One option of a [`SettingKind::Select`].
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Choice {
-    pub value: &'static str,
-    pub label: &'static str,
+    pub value: Text,
+    pub label: Text,
+}
+
+/// A setting as written in JSON, where everything but the key, label and kind may be left out.
+#[derive(Deserialize)]
+struct SettingSpec {
+    key: String,
+    label: String,
+    #[serde(default)]
+    help: Option<String>,
+    #[serde(flatten)]
+    kind: SettingKind,
+    #[serde(default)]
+    default: Value,
+    #[serde(default)]
+    required: bool,
+    #[serde(default)]
+    max: Option<usize>,
+}
+
+impl From<SettingSpec> for Setting {
+    fn from(spec: SettingSpec) -> Self {
+        let mut setting = Self::new(spec.key, spec.label, spec.kind);
+        // A default that doesn't fit the setting, such as an option that isn't listed, is ignored.
+        setting.default = setting.restore(Some(&spec.default));
+        setting.help = spec.help.map(Cow::Owned);
+        setting.required = spec.required;
+        setting.max = spec.max;
+        setting
+    }
 }
 
 impl Setting {
-    fn new(key: &'static str, label: &'static str, kind: SettingKind, default: Value) -> Self {
+    fn new(key: impl Into<Text>, label: impl Into<Text>, kind: SettingKind) -> Self {
         Self {
-            key,
-            label,
+            key: key.into(),
+            label: label.into(),
             help: None,
+            default: kind.blank(),
             kind,
-            default,
             required: false,
             max: None,
         }
     }
 
     /// A line of text.
-    pub fn text(key: &'static str, label: &'static str) -> Self {
-        Self::new(key, label, SettingKind::Text, Value::from(""))
+    pub fn text(key: impl Into<Text>, label: impl Into<Text>) -> Self {
+        Self::new(key, label, SettingKind::Text)
     }
 
     /// Text that may run over several lines.
-    pub fn textarea(key: &'static str, label: &'static str) -> Self {
-        Self::new(key, label, SettingKind::Textarea, Value::from(""))
+    pub fn textarea(key: impl Into<Text>, label: impl Into<Text>) -> Self {
+        Self::new(key, label, SettingKind::Textarea)
     }
 
     /// A web address starting with `https://` or `http://`.
-    pub fn url(key: &'static str, label: &'static str) -> Self {
-        Self::new(key, label, SettingKind::Url, Value::from(""))
+    pub fn url(key: impl Into<Text>, label: impl Into<Text>) -> Self {
+        Self::new(key, label, SettingKind::Url)
     }
 
     /// An on or off switch, off unless given a [`default`](Self::default).
-    pub fn toggle(key: &'static str, label: &'static str) -> Self {
-        Self::new(key, label, SettingKind::Toggle, Value::from(false))
+    pub fn toggle(key: impl Into<Text>, label: impl Into<Text>) -> Self {
+        Self::new(key, label, SettingKind::Toggle)
     }
 
     /// One of `options`, given as `(value, label)` pairs; the first is the default.
-    pub fn select(key: &'static str, label: &'static str, options: &[(&'static str, &'static str)]) -> Self {
-        let options: Vec<Choice> = options.iter().map(|&(value, label)| Choice { value, label }).collect();
-        let default = options
-            .first()
-            .map_or(Value::from(""), |choice| Value::from(choice.value));
-        Self::new(key, label, SettingKind::Select { options }, default)
+    pub fn select(key: impl Into<Text>, label: impl Into<Text>, options: &[(&'static str, &'static str)]) -> Self {
+        let options = options
+            .iter()
+            .map(|&(value, label)| Choice {
+                value: value.into(),
+                label: label.into(),
+            })
+            .collect();
+        Self::new(key, label, SettingKind::Select { options })
     }
 
     /// A hint under the field.
-    pub fn help(mut self, help: &'static str) -> Self {
-        self.help = Some(help);
+    pub fn help(mut self, help: impl Into<Text>) -> Self {
+        self.help = Some(help.into());
         self
     }
 
@@ -101,8 +143,16 @@ impl Setting {
         self
     }
 
-    pub fn key(&self) -> &'static str {
-        self.key
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+
+    pub fn kind(&self) -> &SettingKind {
+        &self.kind
     }
 
     /// Reads a submitted value, or says what's wrong with it.
@@ -134,7 +184,7 @@ impl Setting {
 
         match &self.kind {
             SettingKind::Url if !is_web_address(&text) => Err("Enter an address that starts with https://."),
-            SettingKind::Select { options } if !options.iter().any(|choice| choice.value == text) => {
+            SettingKind::Select { options } if !options.iter().any(|choice| choice.value == text.as_str()) => {
                 Err("Pick one of the options.")
             }
             _ => Ok(Value::from(text)),
@@ -146,7 +196,7 @@ impl Setting {
         let fits = match (&self.kind, value) {
             (SettingKind::Toggle, Some(Value::Bool(_))) => true,
             (SettingKind::Select { options }, Some(Value::String(text))) => {
-                options.iter().any(|choice| choice.value == text)
+                options.iter().any(|choice| choice.value == text.as_str())
             }
             (SettingKind::Toggle | SettingKind::Select { .. }, _) => false,
             (_, Some(Value::String(_))) => true,
@@ -160,13 +210,26 @@ impl Setting {
     }
 }
 
+impl SettingKind {
+    /// The value of a setting of this kind before anything is chosen.
+    fn blank(&self) -> Value {
+        match self {
+            Self::Toggle => Value::from(false),
+            Self::Select { options } => options
+                .first()
+                .map_or(Value::from(""), |choice| Value::from(choice.value.as_ref())),
+            _ => Value::from(""),
+        }
+    }
+}
+
 fn is_web_address(text: &str) -> bool {
     let rest = text.strip_prefix("https://").or_else(|| text.strip_prefix("http://"));
     rest.is_some_and(|rest| !rest.is_empty() && !rest.chars().any(char::is_whitespace))
 }
 
 /// A plugin's settings as it runs with them: what the administrator saved, with defaults for the rest.
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(transparent)]
 pub struct Settings(Map<String, Value>);
 
@@ -176,7 +239,7 @@ impl Settings {
         Self(
             schema
                 .iter()
-                .map(|setting| (setting.key.to_owned(), setting.restore(stored.get(setting.key))))
+                .map(|setting| (setting.key.to_string(), setting.restore(stored.get(setting.key()))))
                 .collect(),
         )
     }
@@ -189,12 +252,12 @@ impl Settings {
         let mut values = Map::new();
         let mut errors = BTreeMap::new();
         for setting in schema {
-            match setting.accept(input.get(setting.key)) {
+            match setting.accept(input.get(setting.key())) {
                 Ok(value) => {
-                    values.insert(setting.key.to_owned(), value);
+                    values.insert(setting.key.to_string(), value);
                 }
                 Err(message) => {
-                    errors.insert(setting.key.to_owned(), message);
+                    errors.insert(setting.key.to_string(), message);
                 }
             }
         }
@@ -222,5 +285,9 @@ impl Settings {
     /// A toggle, off when missing.
     pub fn flag(&self, key: &str) -> bool {
         self.0.get(key).and_then(Value::as_bool).unwrap_or_default()
+    }
+
+    pub fn as_map(&self) -> &Map<String, Value> {
+        &self.0
     }
 }
