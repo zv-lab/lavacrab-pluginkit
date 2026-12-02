@@ -1,0 +1,16 @@
+[package]
+name = "lavacrab-plugin-sdk"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+description = "Write LavaCrab PluginKit plugins in Rust, compiled to WebAssembly components"
+license = "MIT"
+readme = "README.md"
+keywords = ["plugins", "wasm", "webassembly", "component-model", "laravel"]
+categories = ["wasm", "web-programming"]
+include = ["src/**", "wit/**", "Cargo.toml", "README.md"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wit-bindgen = "0.63"

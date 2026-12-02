@@ -1,0 +1,100 @@
+/// The contract between a LavaCrab PluginKit application and a WebAssembly plugin.
+///
+/// It knows nothing of any one application. An application names the events it sends and the
+/// actions it offers; a plugin lists the ones it uses in its manifest, and an administrator
+/// approves them before installing it. Payloads are JSON, so the contract stays the same as
+/// applications add events and actions.
+///
+/// A plugin runs in a fresh sandbox for every call: it keeps nothing in memory between calls, and
+/// reaches nothing outside it except through `host`.
+package lavacrab:plugin@0.1.0;
+
+/// What the application offers a plugin.
+interface host {
+    enum level {
+        debug,
+        info,
+        warn,
+        error,
+    }
+
+    record header {
+        name: string,
+        value: string,
+    }
+
+    record request {
+        /// GET, POST, PUT, PATCH, DELETE or HEAD.
+        method: string,
+        url: string,
+        headers: list<header>,
+        body: option<string>,
+    }
+
+    record response {
+        status: u16,
+        headers: list<header>,
+        body: string,
+    }
+
+    /// Writes to the application's log, marked with the plugin's key.
+    log: func(level: level, message: string);
+
+    /// A setting's value as JSON, such as `"general"` or `true`; none when there's no such setting.
+    setting: func(key: string) -> option<string>;
+
+    /// Asks the application to do something it offers, such as `issues.comment`, with a JSON
+    /// payload; the answer is JSON too. Needs the action's name as a capability.
+    call: func(action: string, payload: string) -> result<string, string>;
+
+    /// The plugin's own storage, kept until it is uninstalled. Needs the `storage` capability.
+    storage-get: func(key: string) -> option<string>;
+    storage-set: func(key: string, value: string) -> result<_, string>;
+    storage-delete: func(key: string) -> result<_, string>;
+
+    /// Sends an HTTP request. Needs `http:<host>` for the address's host, such as
+    /// `http:hooks.slack.com`, or `http:*.example.com` for every subdomain.
+    fetch: func(request: request) -> result<response, string>;
+}
+
+/// What a plugin offers the application.
+interface guest {
+    record manifest {
+        /// A short, stable name such as `slack-notify`: lowercase letters, digits and dashes.
+        key: string,
+        name: string,
+        /// A semantic version such as `1.2.0`.
+        version: string,
+        description: string,
+        author: option<string>,
+        url: option<string>,
+        /// Keys of the plugins that must be on first.
+        requires: list<string>,
+        /// The settings form as a JSON array, in LavaCrab PluginKit's setting format.
+        settings: string,
+        /// What the plugin may do: `storage`, `http:<host>`, and the application actions it calls.
+        capabilities: list<string>,
+        /// The application events it wants, such as `issue.created`.
+        events: list<string>,
+    }
+
+    /// Describes the plugin. Called when it is uploaded, before anything else.
+    describe: func() -> manifest;
+
+    /// Runs once after installation. An error undoes the installation.
+    installed: func() -> result<_, string>;
+
+    /// Runs before uninstalling. An error keeps the plugin installed.
+    uninstalling: func() -> result<_, string>;
+
+    /// Handles one of the events the manifest lists, with its JSON payload.
+    on-event: func(name: string, payload: string) -> result<_, string>;
+
+    /// JSON the application may show on every page while the plugin is on, or none.
+    share: func() -> result<option<string>, string>;
+}
+
+world plugin {
+    import host;
+    export guest;
+}

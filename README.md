@@ -2,7 +2,7 @@
 
 Plugins that administrators install, turn on and off, configure and uninstall at runtime, for [Laravel for Rust](https://github.com/laravel/rust-framework) applications.
 
-A plugin is a Rust type compiled into your application. PluginKit keeps which plugins are installed, whether each is on, and their settings in a `plugins` table, so an administrator can manage them without a deploy:
+A plugin is a Rust type compiled into your application, or a WebAssembly component an administrator uploads while it runs (see [WebAssembly plugins](#webassembly-plugins)). PluginKit keeps which plugins are installed, whether each is on, and their settings in a `plugins` table, so an administrator can manage them without a deploy:
 
 - **install** a plugin, which records its version, runs its `installed` hook and turns it on; a failing hook leaves nothing behind,
 - **turn it off and on** again, keeping its settings,
@@ -66,10 +66,26 @@ Every hook is optional except the four names:
 | --- | --- |
 | `author`, `url` | Shown on the plugin's card |
 | `requires` | Keys of the plugins it needs on |
+| `permissions` | What it may do, for an administrator to review before installing it |
+| `source` | Where it comes from: `bundled` unless changed, `wasm` for uploaded plugins |
 | `settings` | The fields of its settings form: `text`, `textarea`, `url`, `toggle` and `select`, with `help`, `default`, `required` and `max_length` |
 | `register` | Routes, commands or migrations, added at boot like a service provider's; check `lavacrab_pluginkit::enabled(key)` in them, since they exist while the plugin is off |
 | `installed`, `uninstalling` | Work to do once, such as seeding data or cleaning it up |
 | `share` | Data for every page while the plugin is on, such as Inertia shared props |
+
+## Plugins from a source
+
+Plugins can also come and go while the application runs. A `PluginSource` hands PluginKit its current plugins whenever it asks; PluginKit manages them exactly like listed ones:
+
+```rust
+PluginKit::new().plugin(Announcements).source(my_source)
+```
+
+A plugin from a source returns owned text from `key`, `name` and the rest, and may read its settings form from JSON, since `Setting` deserializes from `{"key": "...", "label": "...", "kind": "text"}`. A source plugin whose key is already taken is left out.
+
+## WebAssembly plugins
+
+[`lavacrab-pluginkit-wasm`](wasm/README.md) is a source of plugins compiled to WebAssembly components, uploaded by administrators and run in a sandbox. They can be written in Rust with [`lavacrab-plugin-sdk`](sdk/README.md), or in any language that builds components for the [`lavacrab:plugin` world](wasm/wit/plugin.wit).
 
 ## Managing plugins
 
@@ -91,11 +107,21 @@ The same actions are console commands: `plugin:list`, `plugin:install`, `plugin:
 
 Plugin states are cached for a few seconds and refreshed after every change, so checking them on each request is cheap.
 
+## Repository
+
+| Crate | What it is |
+| --- | --- |
+| [`lavacrab-pluginkit`](.) | Plugins, their lifecycle and settings |
+| [`lavacrab-pluginkit-wasm`](wasm) | Uploaded WebAssembly plugins, sandboxed |
+| [`lavacrab-plugin-sdk`](sdk) | Writing WebAssembly plugins in Rust |
+| [`examples/hello`](examples/hello) | A small plugin built with the SDK |
+
 ## Testing
 
-The tests run against PostgreSQL. Point `PLUGINKIT_TEST_DATABASE_URL` at a database they may copy:
+The tests run against PostgreSQL. Point `PLUGINKIT_TEST_DATABASE_URL` at a database they may copy. The WebAssembly tests build a plugin, so they need the `wasm32-wasip2` target:
 
 ```sh
+rustup target add wasm32-wasip2
 PLUGINKIT_TEST_DATABASE_URL=postgres://postgres:password@127.0.0.1:5432/pluginkit_test cargo test --features postgres
 ```
 

@@ -10,6 +10,12 @@ keywords = ["laravel", "plugins", "extensions"]
 categories = ["web-programming"]
 include = ["src/**", "database/**", "build.rs", "Cargo.toml", "README.md", "LICENSE.md", "CHANGELOG.md"]
 
+[workspace]
+members = [".", "wasm", "sdk", "examples/hello", "wasm/fixtures/test-plugin"]
+# The plugins build for WebAssembly; `cargo test` at the root checks the host side only.
+default-members = [".", "wasm"]
+resolver = "3"
+
 [features]
 # The database drivers your application uses; PluginKit keeps its table in the same database.
 postgres = ["laravel-rust/database-postgres"]
