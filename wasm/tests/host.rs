@@ -131,6 +131,11 @@ async fn an_uploaded_plugin_is_offered_installed_and_run(app: Application) -> la
         ]
     );
 
+    assert_eq!(
+        serde_json::to_value(wasm().await?.sandbox()).unwrap(),
+        json!({ "memory": 16 * 1024 * 1024, "timeout_ms": 500, "upload": 10 * 1024 * 1024, "share_for_ms": 0 })
+    );
+
     // Events reach only plugins that are on.
     assert!(!wasm().await?.is_heard("thing.happened").await?);
     assert!(

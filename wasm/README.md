@@ -89,6 +89,8 @@ WasmHost::new().limits(
 )
 ```
 
+`wasm.sandbox()` returns the limits in force, which serialize to JSON for a page that tells administrators about them.
+
 What a plugin shares with every page is reused for `share_for` (a minute) while its settings stay the same, so pages don't wait on plugins. A plugin that fails while sharing shares nothing rather than breaking the page.
 
 ## Performance

@@ -33,6 +33,9 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 pub use async_trait::async_trait;
+
+/// This crate's version, such as to show which plugin engine an application runs.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub use settings::{Choice, Setting, SettingKind, Settings, Text};
 
 use crate::store::Record;

@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
+use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -35,7 +36,11 @@ pub enum SettingKind {
     Textarea,
     Url,
     Toggle,
-    Select { options: Vec<Choice> },
+    Select {
+        options: Vec<Choice>,
+    },
+    /// A moment, kept as an RFC 3339 timestamp in UTC such as `2026-12-24T18:00:00Z`.
+    Datetime,
 }
 
 /// One option of a [`SettingKind::Select`].
@@ -100,6 +105,12 @@ impl Setting {
     /// A web address starting with `https://` or `http://`.
     pub fn url(key: impl Into<Text>, label: impl Into<Text>) -> Self {
         Self::new(key, label, SettingKind::Url)
+    }
+
+    /// A date and time of day. Forms should send it with its offset, such as
+    /// `2026-12-24T19:00:00+07:00`; it is kept in UTC and read with [`Settings::time`].
+    pub fn datetime(key: impl Into<Text>, label: impl Into<Text>) -> Self {
+        Self::new(key, label, SettingKind::Datetime)
     }
 
     /// An on or off switch, off unless given a [`default`](Self::default).
@@ -184,6 +195,10 @@ impl Setting {
 
         match &self.kind {
             SettingKind::Url if !is_web_address(&text) => Err("Enter an address that starts with https://."),
+            SettingKind::Datetime => text
+                .parse::<Timestamp>()
+                .map(|moment| Value::from(moment.to_string()))
+                .map_err(|_| "Enter a date and time."),
             SettingKind::Select { options } if !options.iter().any(|choice| choice.value == text.as_str()) => {
                 Err("Pick one of the options.")
             }
@@ -198,7 +213,8 @@ impl Setting {
             (SettingKind::Select { options }, Some(Value::String(text))) => {
                 options.iter().any(|choice| choice.value == text.as_str())
             }
-            (SettingKind::Toggle | SettingKind::Select { .. }, _) => false,
+            (SettingKind::Datetime, Some(Value::String(text))) => text.is_empty() || text.parse::<Timestamp>().is_ok(),
+            (SettingKind::Toggle | SettingKind::Select { .. } | SettingKind::Datetime, _) => false,
             (_, Some(Value::String(_))) => true,
             _ => false,
         };
@@ -280,6 +296,11 @@ impl Settings {
     /// A text setting, or an empty string.
     pub fn text(&self, key: &str) -> &str {
         self.0.get(key).and_then(Value::as_str).unwrap_or_default()
+    }
+
+    /// A datetime setting, or `None` when it is empty.
+    pub fn time(&self, key: &str) -> Option<Timestamp> {
+        self.text(key).parse().ok()
     }
 
     /// A toggle, off when missing.

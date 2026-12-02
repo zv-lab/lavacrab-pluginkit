@@ -68,7 +68,7 @@ Every hook is optional except the four names:
 | `requires` | Keys of the plugins it needs on |
 | `permissions` | What it may do, for an administrator to review before installing it |
 | `source` | Where it comes from: `bundled` unless changed, `wasm` for uploaded plugins |
-| `settings` | The fields of its settings form: `text`, `textarea`, `url`, `toggle` and `select`, with `help`, `default`, `required` and `max_length` |
+| `settings` | The fields of its settings form: `text`, `textarea`, `url`, `toggle`, `select` and `datetime`, with `help`, `default`, `required` and `max_length` |
 | `register` | Routes, commands or migrations, added at boot like a service provider's; check `lavacrab_pluginkit::enabled(key)` in them, since they exist while the plugin is off |
 | `installed`, `uninstalling` | Work to do once, such as seeding data or cleaning it up |
 | `share` | Data for every page while the plugin is on, such as Inertia shared props |

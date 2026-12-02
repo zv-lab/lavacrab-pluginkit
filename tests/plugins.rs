@@ -38,6 +38,7 @@ impl Plugin for Greeter {
             Setting::select("tone", "Tone", &[("calm", "Calm"), ("loud", "Loud")]),
             Setting::url("link", "Link"),
             Setting::toggle("wave", "Wave").default(true),
+            Setting::datetime("until", "Until"),
         ]
     }
 
@@ -215,6 +216,7 @@ async fn settings_are_checked_before_they_are_saved(_app: Application) -> larave
                 ("greeting", json!("   ")),
                 ("tone", json!("angry")),
                 ("link", json!("ftp://example.com")),
+                ("until", json!("next tuesday")),
             ]),
         )
         .await;
@@ -224,6 +226,7 @@ async fn settings_are_checked_before_they_are_saved(_app: Application) -> larave
     assert_eq!(errors["greeting"], "Fill this in.");
     assert_eq!(errors["tone"], "Pick one of the options.");
     assert_eq!(errors["link"], "Enter an address that starts with https://.");
+    assert_eq!(errors["until"], "Enter a date and time.");
     assert!(matches!(
         kit.configure("greeter", &input(&[("greeting", json!("Far too long a greeting"))])).await,
         Err(Problem::Invalid(errors)) if errors["greeting"] == "This is too long."
@@ -237,6 +240,7 @@ async fn settings_are_checked_before_they_are_saved(_app: Application) -> larave
                 ("greeting", json!(" Hey ")),
                 ("tone", json!("loud")),
                 ("link", json!("https://example.com")),
+                ("until", json!("2026-12-24T19:00:00+07:00")),
                 ("unknown", json!("ignored")),
             ]),
         )
@@ -244,6 +248,9 @@ async fn settings_are_checked_before_they_are_saved(_app: Application) -> larave
         .unwrap();
     assert_eq!(saved.text("greeting"), "Hey");
     assert!(!saved.flag("wave"));
+    // Moments are kept in UTC, whatever offset the form sent them with.
+    assert_eq!(saved.text("until"), "2026-12-24T12:00:00Z");
+    assert_eq!(saved.time("until"), Some("2026-12-24T12:00:00Z".parse()?));
     assert!(saved.get("unknown").is_none());
     assert_eq!(
         kit.shared().await?["greeter"],

@@ -61,6 +61,9 @@ mod bindings {
 /// The WIT package plugins are built against. Plugins built for another major version are refused.
 pub const WIT_PACKAGE: &str = "lavacrab:plugin@0.1.0";
 
+/// This crate's version.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 /// How long a process trusts its list of uploaded plugins before checking for changes made by
 /// another server.
 const FRESH_FOR: Duration = Duration::from_secs(5);
@@ -97,6 +100,21 @@ pub struct Limits {
     timeout: Duration,
     upload: usize,
     share_for: Duration,
+}
+
+/// Shown as `{"memory": bytes, "timeout_ms": .., "upload": bytes, "share_for_ms": ..}`, such as for
+/// a page that tells administrators what plugins may use.
+impl serde::Serialize for Limits {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+
+        let mut limits = serializer.serialize_struct("Limits", 4)?;
+        limits.serialize_field("memory", &self.memory)?;
+        limits.serialize_field("timeout_ms", &self.timeout.as_millis())?;
+        limits.serialize_field("upload", &self.upload)?;
+        limits.serialize_field("share_for_ms", &self.share_for.as_millis())?;
+        limits.end()
+    }
 }
 
 impl Default for Limits {
@@ -282,6 +300,11 @@ impl WasmHost {
 
     pub fn limits(self, limits: Limits) -> Self {
         self.configure(|shared| shared.limits = limits)
+    }
+
+    /// The limits every plugin runs under.
+    pub fn sandbox(&self) -> &Limits {
+        &self.shared.limits
     }
 
     /// Reads a plugin's manifest and checks it against what the application offers, without

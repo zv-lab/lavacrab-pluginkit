@@ -249,6 +249,11 @@ impl Setting {
         setting
     }
 
+    /// A date and time of day, kept as an RFC 3339 timestamp in UTC such as `2026-12-24T18:00:00Z`.
+    pub fn datetime(key: &str, label: &str) -> Self {
+        Self::new("datetime", key, label)
+    }
+
     /// A hint under the field.
     pub fn help(mut self, help: &str) -> Self {
         self.0["help"] = help.into();
