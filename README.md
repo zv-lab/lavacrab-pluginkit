@@ -1,15 +1,11 @@
 # LavaCrab PluginKit
 
-Plugins that administrators install, turn on and off, configure and uninstall at runtime, for [Laravel for Rust](https://github.com/laravel/rust-framework) applications.
+[![CI](https://github.com/zv-lab/lavacrab-pluginkit/actions/workflows/ci.yml/badge.svg)](https://github.com/zv-lab/lavacrab-pluginkit/actions/workflows/ci.yml)
+[![Laravel for Rust](https://img.shields.io/badge/laravel%2Frust--framework-0.1-FF2D20?logo=laravel&logoColor=white)](https://github.com/laravel/rust-framework)
 
-A plugin is a Rust type compiled into your application, or a WebAssembly component an administrator uploads while it runs (see [WebAssembly plugins](#webassembly-plugins)). PluginKit keeps which plugins are installed, whether each is on, and their settings in a `plugins` table, so an administrator can manage them without a deploy:
+Runtime plugins for [Laravel for Rust](https://github.com/laravel/rust-framework) applications. Administrators install, turn on and off, configure and uninstall them without a deploy.
 
-- **install** a plugin, which records its version, runs its `installed` hook and turns it on; a failing hook leaves nothing behind,
-- **turn it off and on** again, keeping its settings,
-- **configure** it through a form built from the settings it declares, checked before they are saved,
-- **uninstall** it, which runs its `uninstalling` hook and forgets its settings.
-
-Plugins may need other plugins: one can't be installed or turned on before the plugins it needs, and those can't be turned off while it is on.
+A plugin is a Rust type compiled into your application, or a WebAssembly component uploaded while it runs. PluginKit keeps which plugins are installed, which are on, and their settings in a `plugins` table. Installing runs the plugin's `installed` hook and rolls back if it fails; uninstalling runs `uninstalling` and forgets the settings. A plugin can require others, and PluginKit keeps them on while it is.
 
 ## Installation
 
@@ -18,9 +14,7 @@ Plugins may need other plugins: one can't be installed or turned on before the p
 lavacrab-pluginkit = { version = "0.1", features = ["postgres"] }
 ```
 
-Enable the feature for your database: `postgres`, `mysql` or `sqlite`.
-
-Register PluginKit with your plugins as a service provider. It adds the `plugins` table to your migrations:
+Pick the feature for your database: `postgres`, `mysql` or `sqlite`. Then register PluginKit as a service provider; it adds the `plugins` table to your migrations:
 
 ```rust
 use lavacrab_pluginkit::PluginKit;
@@ -49,8 +43,7 @@ impl Plugin for Announcements {
         vec![
             Setting::textarea("message", "Message").required().max_length(280),
             Setting::select("tone", "Tone", &[("info", "Information"), ("warning", "Warning")]),
-            Setting::url("link", "Link"),
-            Setting::toggle("dismissible", "Let people close it").default(true),
+            Setting::datetime("ends_at", "Show until"),
         ]
     }
 
@@ -60,65 +53,52 @@ impl Plugin for Announcements {
 }
 ```
 
-Every hook is optional except the four names:
+Only the four names are required. The rest are optional:
 
-| Method | What it's for |
+| Method | Purpose |
 | --- | --- |
 | `author`, `url` | Shown on the plugin's card |
-| `requires` | Keys of the plugins it needs on |
-| `permissions` | What it may do, for an administrator to review before installing it |
-| `source` | Where it comes from: `bundled` unless changed, `wasm` for uploaded plugins |
-| `settings` | The fields of its settings form: `text`, `textarea`, `url`, `toggle`, `select` and `datetime`, with `help`, `default`, `required` and `max_length` |
-| `register` | Routes, commands or migrations, added at boot like a service provider's; check `lavacrab_pluginkit::enabled(key)` in them, since they exist while the plugin is off |
-| `installed`, `uninstalling` | Work to do once, such as seeding data or cleaning it up |
+| `requires` | Keys of plugins that must be on |
+| `permissions` | What it may do, for review before installing |
+| `settings` | Its settings form: `text`, `textarea`, `url`, `toggle`, `select`, `datetime` |
+| `register` | Routes, commands or migrations, added at boot. They exist while the plugin is off, so check `lavacrab_pluginkit::enabled(key)` |
+| `installed`, `uninstalling` | One-off work, such as seeding or cleaning up data |
 | `share` | Data for every page while the plugin is on, such as Inertia shared props |
 
-## Plugins from a source
+## Managing plugins
 
-Plugins can also come and go while the application runs. A `PluginSource` hands PluginKit its current plugins whenever it asks; PluginKit manages them exactly like listed ones:
+```rust
+let kit = laravel::resolve::<PluginKit>().await?;
+
+kit.list().await?;                       // status, settings and dependencies
+kit.install("announcements").await?;     // Err(Problem) says why not
+kit.configure("announcements", &input).await?;
+kit.disable("announcements").await?;
+kit.shared().await?;                     // { "announcements": { ... } }
+```
+
+A refused action returns a `Problem`: `Unknown`, `NotInstalled`, `AlreadyInstalled`, `Requires`, `NeededBy`, `Invalid` (errors per setting) or `Failed`. The same actions are available as `plugin:list`, `plugin:install`, `plugin:enable`, `plugin:disable` and `plugin:uninstall`.
+
+## Plugins added at runtime
+
+A `PluginSource` supplies plugins that can change while the application runs, and PluginKit manages them like listed ones:
 
 ```rust
 PluginKit::new().plugin(Announcements).source(my_source)
 ```
 
-A plugin from a source returns owned text from `key`, `name` and the rest, and may read its settings form from JSON, since `Setting` deserializes from `{"key": "...", "label": "...", "kind": "text"}`. A source plugin whose key is already taken is left out.
+[`lavacrab-pluginkit-wasm`](wasm/README.md) is such a source: administrators upload WebAssembly components that run in a sandbox with only the permissions they approved. Write them in Rust with [`lavacrab-plugin-sdk`](sdk/README.md), or in any language that targets the [`lavacrab:plugin`](wasm/wit/plugin.wit) world.
 
-## WebAssembly plugins
-
-[`lavacrab-pluginkit-wasm`](wasm/README.md) is a source of plugins compiled to WebAssembly components, uploaded by administrators and run in a sandbox. They can be written in Rust with [`lavacrab-plugin-sdk`](sdk/README.md), or in any language that builds components for the [`lavacrab:plugin` world](wasm/wit/plugin.wit).
-
-## Managing plugins
-
-Resolve `PluginKit` from the container in your handlers:
-
-```rust
-let kit = laravel::resolve::<PluginKit>().await?;
-
-kit.list().await?;                       // every plugin with its status, settings and dependencies
-kit.install("announcements").await?;     // Err(Problem) says why not
-kit.configure("announcements", &input).await?;
-kit.disable("announcements").await?;
-kit.shared().await?;                     // { "announcements": { ... } } for the plugins that are on
-```
-
-Each action returns a `Problem` when it can't be done: `Unknown`, `NotInstalled`, `AlreadyInstalled`, `Requires(keys)`, `NeededBy(keys)`, `Invalid(errors by setting)` or `Failed(error)`. Validation messages are plain English, ready to be passed through your translations.
-
-The same actions are console commands: `plugin:list`, `plugin:install`, `plugin:enable`, `plugin:disable` and `plugin:uninstall`.
-
-Plugin states are cached for a few seconds and refreshed after every change, so checking them on each request is cheap.
-
-## Repository
-
-| Crate | What it is |
+| Crate | |
 | --- | --- |
 | [`lavacrab-pluginkit`](.) | Plugins, their lifecycle and settings |
-| [`lavacrab-pluginkit-wasm`](wasm) | Uploaded WebAssembly plugins, sandboxed |
+| [`lavacrab-pluginkit-wasm`](wasm) | Sandboxed WebAssembly plugins |
 | [`lavacrab-plugin-sdk`](sdk) | Writing WebAssembly plugins in Rust |
-| [`examples/hello`](examples/hello) | A small plugin built with the SDK |
+| [`examples/hello`](examples/hello) | A minimal SDK plugin |
 
 ## Testing
 
-The tests run against PostgreSQL. Point `PLUGINKIT_TEST_DATABASE_URL` at a database they may copy. The WebAssembly tests build a plugin, so they need the `wasm32-wasip2` target:
+The tests need PostgreSQL and the `wasm32-wasip2` target:
 
 ```sh
 rustup target add wasm32-wasip2
@@ -127,4 +107,4 @@ PLUGINKIT_TEST_DATABASE_URL=postgres://postgres:password@127.0.0.1:5432/pluginki
 
 ## License
 
-MIT
+[MIT](LICENSE.md)
