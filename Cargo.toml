@@ -1,0 +1,27 @@
+[package]
+name = "lavacrab-pluginkit"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+description = "LavaCrab PluginKit: plugins that administrators install, turn on, configure and remove in Laravel for Rust applications"
+license = "MIT"
+readme = "README.md"
+keywords = ["laravel", "plugins", "extensions"]
+categories = ["web-programming"]
+include = ["src/**", "database/**", "build.rs", "Cargo.toml", "README.md", "LICENSE.md", "CHANGELOG.md"]
+
+[features]
+# The database drivers your application uses; PluginKit keeps its table in the same database.
+postgres = ["laravel-rust/database-postgres"]
+mysql = ["laravel-rust/database-mysql"]
+sqlite = ["laravel-rust/database-sqlite"]
+
+[dependencies]
+async-trait = "0.1"
+laravel-rust = { version = "0.1", default-features = false, features = ["database"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+[dev-dependencies]
+laravel-rust = { version = "0.1", default-features = false, features = ["database-postgres"] }

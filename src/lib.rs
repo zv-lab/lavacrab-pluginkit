@@ -1,0 +1,455 @@
+//! LavaCrab PluginKit: plugins that administrators install, turn on, configure and remove while a
+//! Laravel for Rust application runs.
+//!
+//! A plugin is Rust code compiled into the application: a type implementing [`Plugin`]. Listing it
+//! in [`PluginKit`] makes it *available*. An administrator then installs it, which turns it on,
+//! and may turn it off, change its [`Setting`]s, or uninstall it to forget them. The `plugins`
+//! table, which PluginKit's migration creates, remembers each choice.
+//!
+//! ```ignore
+//! Application::configure().with_providers(|providers| {
+//!     providers.add(PluginKit::new().plugin(Announcements).plugin(Webhooks));
+//! })
+//! ```
+//!
+//! PluginKit gives the application the state of every plugin and the actions on them; the
+//! application draws the administration pages itself, so they look like the rest of it.
+
+mod console;
+mod settings;
+mod store;
+
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, RwLock};
+use std::time::{Duration, Instant};
+
+use laravel::container::Registrar;
+use laravel::foundation::ServiceProvider;
+use serde::Serialize;
+use serde_json::{Map, Value};
+
+pub use async_trait::async_trait;
+pub use settings::{Choice, Setting, SettingKind, Settings};
+
+use crate::store::Record;
+
+/// How long a process trusts what it last read from the `plugins` table. Changes made in the same
+/// process show at once; this bounds how long other servers and queue workers take to notice them.
+const FRESH_FOR: Duration = Duration::from_secs(5);
+
+/// A feature the application can be extended with.
+///
+/// [`register`](Plugin::register) runs at startup for every listed plugin, installed or not, so
+/// routes, listeners and migrations it adds exist from the start. Check [`enabled`] in them before
+/// doing anything.
+#[async_trait]
+pub trait Plugin: Send + Sync + 'static {
+    /// A short, stable name such as `announcements`, used in the database and URLs.
+    fn key(&self) -> &'static str;
+
+    fn name(&self) -> &'static str;
+
+    /// One or two sentences on what the plugin does.
+    fn description(&self) -> &'static str;
+
+    /// The plugin's version, such as `env!("CARGO_PKG_VERSION")`.
+    fn version(&self) -> &'static str;
+
+    fn author(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// Where to read more about the plugin.
+    fn url(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// Keys of the plugins that must be on before this one can be.
+    fn requires(&self) -> &'static [&'static str] {
+        &[]
+    }
+
+    /// What an administrator can set, in the order the form shows it.
+    fn settings(&self) -> Vec<Setting> {
+        Vec::new()
+    }
+
+    /// Adds the plugin's routes, listeners, commands or migrations to the application.
+    fn register(&self, _app: &mut Registrar) {}
+
+    /// Runs once the plugin is installed, such as to add the records it starts with.
+    async fn installed(&self, _settings: &Settings) -> laravel::Result<()> {
+        Ok(())
+    }
+
+    /// Runs before the plugin is uninstalled, such as to remove what it stored. An error keeps it installed.
+    async fn uninstalling(&self) -> laravel::Result<()> {
+        Ok(())
+    }
+
+    /// What the plugin hands to every page while it is on, such as a banner's text. The
+    /// application decides how to pass it on, for example as a shared Inertia prop.
+    async fn share(&self, _settings: &Settings) -> laravel::Result<Option<Value>> {
+        Ok(None)
+    }
+}
+
+/// Where a plugin stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    /// Listed in the application but not installed.
+    Available,
+    /// Installed and turned off; its settings are kept.
+    Disabled,
+    Enabled,
+}
+
+/// A plugin as an administration page shows it.
+#[derive(Debug, Clone, Serialize)]
+pub struct PluginInfo {
+    pub key: &'static str,
+    pub name: &'static str,
+    pub description: &'static str,
+    pub version: &'static str,
+    /// The version that was installed or last configured, when it differs from `version`.
+    pub installed_version: Option<String>,
+    pub author: Option<&'static str>,
+    pub url: Option<&'static str>,
+    pub status: Status,
+    pub requires: &'static [&'static str],
+    /// Required plugins that are not on, which keep this one from turning on.
+    pub missing: Vec<&'static str>,
+    /// Plugins that are on and require this one, which keep it from turning off.
+    pub needed_by: Vec<&'static str>,
+    pub settings: Vec<Setting>,
+    /// The settings in effect, defaults included.
+    pub values: Settings,
+}
+
+/// Why an action on a plugin didn't happen.
+#[derive(Debug, thiserror::Error)]
+pub enum Problem {
+    #[error("There's no plugin called {0}.")]
+    Unknown(String),
+    #[error("The plugin isn't installed.")]
+    NotInstalled,
+    #[error("The plugin is already installed.")]
+    AlreadyInstalled,
+    /// The keys of required plugins that are off.
+    #[error("Turn on {} first.", .0.join(", "))]
+    Requires(Vec<&'static str>),
+    /// The keys of plugins that are on and need this one.
+    #[error("{} need this plugin.", .0.join(", "))]
+    NeededBy(Vec<&'static str>),
+    /// A message for each setting that was refused, by its key.
+    #[error("Some settings need another look.")]
+    Invalid(BTreeMap<String, &'static str>),
+    #[error("{0}")]
+    Failed(laravel::Error),
+}
+
+impl From<laravel::Error> for Problem {
+    fn from(error: laravel::Error) -> Self {
+        Self::Failed(error)
+    }
+}
+
+/// The plugins an application offers, and the service provider that registers them.
+#[derive(Clone)]
+pub struct PluginKit {
+    inner: Arc<Inner>,
+}
+
+struct Inner {
+    plugins: Vec<Arc<dyn Plugin>>,
+    records: RwLock<Option<(Instant, HashMap<String, Record>)>>,
+}
+
+impl Default for PluginKit {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PluginKit {
+    pub fn new() -> Self {
+        Self {
+            inner: Arc::new(Inner {
+                plugins: Vec::new(),
+                records: RwLock::new(None),
+            }),
+        }
+    }
+
+    /// Offers `plugin` to administrators. Keys must be unique.
+    pub fn plugin(mut self, plugin: impl Plugin) -> Self {
+        let inner = Arc::get_mut(&mut self.inner).expect("list plugins before registering PluginKit");
+        assert!(
+            inner.plugins.iter().all(|listed| listed.key() != plugin.key()),
+            "two plugins share the key `{}`",
+            plugin.key()
+        );
+        inner.plugins.push(Arc::new(plugin));
+        self
+    }
+
+    /// Every listed plugin with where it stands, in the order they were listed.
+    pub async fn list(&self) -> laravel::Result<Vec<PluginInfo>> {
+        let records = self.records().await?;
+
+        Ok(self
+            .inner
+            .plugins
+            .iter()
+            .map(|plugin| self.describe(plugin.as_ref(), &records))
+            .collect())
+    }
+
+    pub async fn find(&self, key: &str) -> Result<PluginInfo, Problem> {
+        let plugin = self.plugin_named(key)?;
+        let records = self.records().await?;
+
+        Ok(self.describe(plugin.as_ref(), &records))
+    }
+
+    /// Whether the plugin is installed and on.
+    pub async fn is_enabled(&self, key: &str) -> laravel::Result<bool> {
+        Ok(self.records().await?.get(key).is_some_and(|record| record.enabled))
+    }
+
+    /// The settings of a plugin that is on, defaults included.
+    pub async fn settings(&self, key: &str) -> laravel::Result<Option<Settings>> {
+        let Ok(plugin) = self.plugin_named(key) else {
+            return Ok(None);
+        };
+        let records = self.records().await?;
+
+        Ok(records
+            .get(key)
+            .filter(|record| record.enabled)
+            .map(|record| Settings::resolve(&plugin.settings(), &record.settings)))
+    }
+
+    /// What each plugin that is on hands to every page, by key.
+    pub async fn shared(&self) -> laravel::Result<Map<String, Value>> {
+        let records = self.records().await?;
+        let mut shared = Map::new();
+        for plugin in &self.inner.plugins {
+            let Some(record) = records.get(plugin.key()).filter(|record| record.enabled) else {
+                continue;
+            };
+            let settings = Settings::resolve(&plugin.settings(), &record.settings);
+            if let Some(value) = plugin.share(&settings).await? {
+                shared.insert(plugin.key().to_owned(), value);
+            }
+        }
+
+        Ok(shared)
+    }
+
+    /// Installs the plugin with its default settings and turns it on.
+    pub async fn install(&self, key: &str) -> Result<(), Problem> {
+        let plugin = self.plugin_named(key)?;
+        let records = self.records().await?;
+        if records.contains_key(key) {
+            return Err(Problem::AlreadyInstalled);
+        }
+        self.ensure_requirements(plugin.as_ref(), &records)?;
+
+        let settings = Settings::resolve(&plugin.settings(), &Map::new());
+        store::insert(key, plugin.version(), &settings.clone().into_map()).await?;
+        self.forget();
+        if let Err(error) = plugin.installed(&settings).await {
+            // Half an installation would be worse than none.
+            store::delete(key).await?;
+            self.forget();
+            return Err(error.into());
+        }
+
+        Ok(())
+    }
+
+    pub async fn enable(&self, key: &str) -> Result<(), Problem> {
+        let plugin = self.plugin_named(key)?;
+        let records = self.records().await?;
+        if !records.contains_key(key) {
+            return Err(Problem::NotInstalled);
+        }
+        self.ensure_requirements(plugin.as_ref(), &records)?;
+
+        store::set_enabled(key, plugin.version(), true).await?;
+        self.forget();
+
+        Ok(())
+    }
+
+    /// Turns the plugin off and keeps its settings.
+    pub async fn disable(&self, key: &str) -> Result<(), Problem> {
+        let plugin = self.plugin_named(key)?;
+        let records = self.records().await?;
+        if !records.contains_key(key) {
+            return Err(Problem::NotInstalled);
+        }
+        self.ensure_unneeded(key, &records)?;
+
+        store::set_enabled(key, plugin.version(), false).await?;
+        self.forget();
+
+        Ok(())
+    }
+
+    /// Removes the plugin and forgets its settings.
+    pub async fn uninstall(&self, key: &str) -> Result<(), Problem> {
+        let plugin = self.plugin_named(key)?;
+        let records = self.records().await?;
+        if !records.contains_key(key) {
+            return Err(Problem::NotInstalled);
+        }
+        self.ensure_unneeded(key, &records)?;
+
+        plugin.uninstalling().await?;
+        store::delete(key).await?;
+        self.forget();
+
+        Ok(())
+    }
+
+    /// Saves new settings, given as submitted, once each passes its checks.
+    pub async fn configure(&self, key: &str, input: &Map<String, Value>) -> Result<Settings, Problem> {
+        let plugin = self.plugin_named(key)?;
+        if !self.records().await?.contains_key(key) {
+            return Err(Problem::NotInstalled);
+        }
+        let settings = Settings::validate(&plugin.settings(), input).map_err(Problem::Invalid)?;
+
+        store::set_settings(key, plugin.version(), &settings.clone().into_map()).await?;
+        self.forget();
+
+        Ok(settings)
+    }
+
+    fn plugin_named(&self, key: &str) -> Result<Arc<dyn Plugin>, Problem> {
+        self.inner
+            .plugins
+            .iter()
+            .find(|plugin| plugin.key() == key)
+            .cloned()
+            .ok_or_else(|| Problem::Unknown(key.to_owned()))
+    }
+
+    fn describe(&self, plugin: &dyn Plugin, records: &HashMap<String, Record>) -> PluginInfo {
+        let record = records.get(plugin.key());
+        let schema = plugin.settings();
+        let empty = Map::new();
+
+        PluginInfo {
+            key: plugin.key(),
+            name: plugin.name(),
+            description: plugin.description(),
+            version: plugin.version(),
+            installed_version: record
+                .map(|record| record.version.clone())
+                .filter(|version| version != plugin.version()),
+            author: plugin.author(),
+            url: plugin.url(),
+            status: match record {
+                None => Status::Available,
+                Some(record) if record.enabled => Status::Enabled,
+                Some(_) => Status::Disabled,
+            },
+            requires: plugin.requires(),
+            missing: missing_requirements(plugin, records),
+            needed_by: self.dependents(plugin.key(), records),
+            values: Settings::resolve(&schema, record.map_or(&empty, |record| &record.settings)),
+            settings: schema,
+        }
+    }
+
+    fn ensure_requirements(&self, plugin: &dyn Plugin, records: &HashMap<String, Record>) -> Result<(), Problem> {
+        let missing = missing_requirements(plugin, records);
+        if missing.is_empty() {
+            Ok(())
+        } else {
+            Err(Problem::Requires(missing))
+        }
+    }
+
+    fn ensure_unneeded(&self, key: &str, records: &HashMap<String, Record>) -> Result<(), Problem> {
+        let dependents = self.dependents(key, records);
+        if dependents.is_empty() {
+            Ok(())
+        } else {
+            Err(Problem::NeededBy(dependents))
+        }
+    }
+
+    /// The plugins that are on and require `key`.
+    fn dependents(&self, key: &str, records: &HashMap<String, Record>) -> Vec<&'static str> {
+        self.inner
+            .plugins
+            .iter()
+            .filter(|plugin| plugin.requires().contains(&key))
+            .filter(|plugin| records.get(plugin.key()).is_some_and(|record| record.enabled))
+            .map(|plugin| plugin.key())
+            .collect()
+    }
+
+    async fn records(&self) -> laravel::Result<HashMap<String, Record>> {
+        if let Some((read_at, records)) = self
+            .inner
+            .records
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .as_ref()
+            && read_at.elapsed() < FRESH_FOR
+        {
+            return Ok(records.clone());
+        }
+
+        let records = store::load().await?;
+        *self.inner.records.write().unwrap_or_else(|error| error.into_inner()) =
+            Some((Instant::now(), records.clone()));
+
+        Ok(records)
+    }
+
+    fn forget(&self) {
+        *self.inner.records.write().unwrap_or_else(|error| error.into_inner()) = None;
+    }
+}
+
+fn missing_requirements(plugin: &dyn Plugin, records: &HashMap<String, Record>) -> Vec<&'static str> {
+    plugin
+        .requires()
+        .iter()
+        .copied()
+        .filter(|required| !records.get(*required).is_some_and(|record| record.enabled))
+        .collect()
+}
+
+/// Whether the plugin is installed and on, for code outside a handler such as a listener.
+pub async fn enabled(key: &str) -> laravel::Result<bool> {
+    laravel::resolve::<PluginKit>().await?.is_enabled(key).await
+}
+
+impl ServiceProvider for PluginKit {
+    fn register(&self, app: &mut Registrar) {
+        for plugin in &self.inner.plugins {
+            for required in plugin.requires() {
+                assert!(
+                    self.inner.plugins.iter().any(|listed| listed.key() == *required),
+                    "the plugin `{}` requires `{required}`, which isn't listed",
+                    plugin.key()
+                );
+            }
+        }
+
+        app.instance(self.clone());
+        app.migrations().add(laravel::db::migrations!("database/migrations"));
+        console::register(app);
+        for plugin in &self.inner.plugins {
+            plugin.register(app);
+        }
+    }
+}
