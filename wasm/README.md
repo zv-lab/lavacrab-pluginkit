@@ -45,6 +45,8 @@ The host knows nothing about your application. You describe what plugins may use
   wasm.emit("issue.created", &issue).await?;
   ```
 
+  `is_heard(event)` says whether any plugin that is on listens for it, to skip the work of preparing or queueing an event nobody wants.
+
   Plugins run within the caller's request, one after another. Emit from a queued job when the person who caused the event shouldn't wait. `emit` reports how each plugin did; one that fails is logged and doesn't stop the rest.
 
 - **Actions** with `action(name, description, handler)`: things plugins may ask the application to do, with a JSON payload and a JSON answer. The handler learns which plugin is asking.

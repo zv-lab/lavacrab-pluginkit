@@ -325,6 +325,20 @@ impl WasmHost {
         Ok(())
     }
 
+    /// Whether any plugin that is on listens for `event`, such as to skip queueing it otherwise.
+    pub async fn is_heard(&self, event: &str) -> laravel::Result<bool> {
+        let kit = laravel::resolve::<PluginKit>().await?;
+        for plugin in self.loaded().await? {
+            if plugin.manifest.events.iter().any(|listened| listened == event)
+                && kit.is_enabled(&plugin.manifest.key).await?
+            {
+                return Ok(true);
+            }
+        }
+
+        Ok(false)
+    }
+
     /// Hands an event to every plugin that is on and listens for it, one after another, and says
     /// how each did. A plugin that fails is logged and doesn't stop the others.
     ///

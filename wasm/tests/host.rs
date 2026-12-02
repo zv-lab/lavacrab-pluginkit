@@ -132,6 +132,7 @@ async fn an_uploaded_plugin_is_offered_installed_and_run(app: Application) -> la
     );
 
     // Events reach only plugins that are on.
+    assert!(!wasm().await?.is_heard("thing.happened").await?);
     assert!(
         wasm()
             .await?
@@ -141,6 +142,7 @@ async fn an_uploaded_plugin_is_offered_installed_and_run(app: Application) -> la
     );
 
     kit().await?.install("probe").await.unwrap();
+    assert!(wasm().await?.is_heard("thing.happened").await?);
     app.assert_database_has(
         "wasm_plugin_data",
         json!({ "plugin": "probe", "key": "installed", "value": "yes" }),
