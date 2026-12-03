@@ -5,6 +5,7 @@ edition = "2024"
 rust-version = "1.99"
 description = "WebAssembly plugins for LavaCrab PluginKit: upload plugins written in any language and run them in a sandbox"
 license = "MIT"
+repository = "https://github.com/zv-lab/lavacrab-pluginkit"
 readme = "README.md"
 keywords = ["laravel", "plugins", "wasm", "webassembly", "sandbox"]
 categories = ["web-programming", "wasm"]
@@ -31,3 +32,7 @@ wasmtime-wasi = "51"
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt"] }
 laravel-rust = { version = "0.1", default-features = false, features = ["database-postgres"] }
+
+# A database driver is needed to build; docs.rs builds with every one.
+[package.metadata.docs.rs]
+features = ["postgres", "mysql", "sqlite"]

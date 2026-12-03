@@ -5,6 +5,7 @@ edition = "2024"
 rust-version = "1.99"
 description = "LavaCrab PluginKit: plugins that administrators install, turn on, configure and remove in Laravel for Rust applications"
 license = "MIT"
+repository = "https://github.com/zv-lab/lavacrab-pluginkit"
 readme = "README.md"
 keywords = ["laravel", "plugins", "extensions"]
 categories = ["web-programming"]
@@ -31,3 +32,7 @@ thiserror = "2"
 
 [dev-dependencies]
 laravel-rust = { version = "0.1", default-features = false, features = ["database-postgres"] }
+
+# A database driver is needed to build; docs.rs builds with every one.
+[package.metadata.docs.rs]
+features = ["postgres", "mysql", "sqlite"]

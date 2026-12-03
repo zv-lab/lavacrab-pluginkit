@@ -5,6 +5,7 @@ edition = "2024"
 rust-version = "1.99"
 description = "Write LavaCrab PluginKit plugins in Rust, compiled to WebAssembly components"
 license = "MIT"
+repository = "https://github.com/zv-lab/lavacrab-pluginkit"
 readme = "README.md"
 keywords = ["plugins", "wasm", "webassembly", "component-model", "laravel"]
 categories = ["wasm", "web-programming"]
