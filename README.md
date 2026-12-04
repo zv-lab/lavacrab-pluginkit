@@ -11,7 +11,7 @@ A plugin is a Rust type compiled into your application, or a WebAssembly compone
 
 ```toml
 [dependencies]
-lavacrab-pluginkit = { version = "0.1", features = ["postgres"] }
+lavacrab-pluginkit = { version = "0.2", features = ["postgres"] }
 ```
 
 Pick the feature for your database: `postgres`, `mysql` or `sqlite`. Then register PluginKit as a service provider; it adds the `plugins` table to your migrations:

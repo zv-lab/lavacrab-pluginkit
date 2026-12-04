@@ -516,6 +516,8 @@ pub async fn enabled(key: &str) -> laravel::Result<bool> {
     laravel::resolve::<PluginKit>().await?.is_enabled(key).await
 }
 
+laravel::db::migrations!(fn migrations = "database/migrations");
+
 impl ServiceProvider for PluginKit {
     fn register(&self, app: &mut Registrar) {
         // A required plugin may come from a source, which can't be checked before the app runs.
@@ -532,7 +534,7 @@ impl ServiceProvider for PluginKit {
         }
 
         app.instance(self.clone());
-        app.migrations().add(laravel::db::migrations!("database/migrations"));
+        app.migrations().add(migrations());
         console::register(app);
         for source in &self.inner.sources {
             source.register(app);

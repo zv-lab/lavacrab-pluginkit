@@ -10,8 +10,8 @@ Plugins can be written in any language that builds [WebAssembly components](http
 
 ```toml
 [dependencies]
-lavacrab-pluginkit = { version = "0.1", features = ["postgres"] }
-lavacrab-pluginkit-wasm = { version = "0.1", features = ["postgres"] }
+lavacrab-pluginkit = { version = "0.2", features = ["postgres"] }
+lavacrab-pluginkit-wasm = { version = "0.2", features = ["postgres"] }
 ```
 
 Add a `WasmHost` to PluginKit as a source. It adds two tables to your migrations: `wasm_plugins`, which keeps each upload so every server can load it, and `wasm_plugin_data`, the plugins' own storage.

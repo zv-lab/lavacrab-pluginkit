@@ -502,6 +502,8 @@ impl WasmHost {
     }
 }
 
+laravel::db::migrations!(fn migrations = "database/migrations");
+
 #[async_trait]
 impl PluginSource for WasmHost {
     async fn plugins(&self) -> laravel::Result<Vec<Arc<dyn Plugin>>> {
@@ -515,6 +517,6 @@ impl PluginSource for WasmHost {
 
     fn register(&self, app: &mut Registrar) {
         app.instance(self.clone());
-        app.migrations().add(laravel::db::migrations!("database/migrations"));
+        app.migrations().add(migrations());
     }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "lavacrab-pluginkit"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.99"
 description = "LavaCrab PluginKit: plugins that administrators install, turn on, configure and remove in Laravel for Rust applications"
@@ -25,13 +25,13 @@ sqlite = ["laravel-rust/database-sqlite"]
 
 [dependencies]
 async-trait = "0.1"
-laravel-rust = { version = "0.1", default-features = false, features = ["database"] }
+laravel-rust = { version = "0.2", default-features = false, features = ["database"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 
 [dev-dependencies]
-laravel-rust = { version = "0.1", default-features = false, features = ["database-postgres"] }
+laravel-rust = { version = "0.2", default-features = false, features = ["database-postgres"] }
 
 # A database driver is needed to build; docs.rs builds with every one.
 [package.metadata.docs.rs]
