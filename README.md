@@ -1,7 +1,7 @@
 # LavaCrab PluginKit
 
 [![CI](https://github.com/zv-lab/lavacrab-pluginkit/actions/workflows/ci.yml/badge.svg)](https://github.com/zv-lab/lavacrab-pluginkit/actions/workflows/ci.yml)
-[![Laravel for Rust](https://img.shields.io/badge/laravel%2Frust--framework-0.1-FF2D20?logo=laravel&logoColor=white)](https://github.com/laravel/rust-framework)
+[![Laravel for Rust](https://img.shields.io/badge/laravel%2Frust--framework-0.2-FF2D20?logo=laravel&logoColor=white)](https://github.com/laravel/rust-framework)
 
 Runtime plugins for [Laravel for Rust](https://github.com/laravel/rust-framework) applications. Administrators install, turn on and off, configure and uninstall them without a deploy.
 
